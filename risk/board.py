@@ -1,6 +1,8 @@
 import os
 import random
+import heapq
 from collections import namedtuple
+from collections import deque
 
 import matplotlib.pyplot as plt
 import matplotlib.patches as patches
@@ -111,8 +113,22 @@ class Board(object):
         Returns:
             bool: True if the input path is valid
         '''
+        if not len(set(path)) == len(path):
+            return False
 
-    
+        def go(xs):
+            if len(xs) <= 1:
+                return True
+            neighbors = list(self.neighbors(xs[0]))
+            neighbors = [neighbor.territory_id for neighbor in neighbors]
+            if xs[1] in neighbors:
+                return go(xs[1:])
+            else:
+                return False
+
+        return go(path)
+
+
     def is_valid_attack_path(self, path):
         '''
         The rules of Risk state that when attacking, 
@@ -130,6 +146,19 @@ class Board(object):
         Returns:
             bool: True if the path is an attack path
         '''
+        if len(path) < 2:
+            return False
+
+        if not self.is_valid_path(path):
+            return False
+
+        attacker = self.owner(path[0])
+        enemy_territories = path[1:]
+        for territory_id in enemy_territories:
+            if self.owner(territory_id) == attacker:
+                return False
+
+        return True
 
 
     def cost_of_attack_path(self, path):
@@ -143,6 +172,10 @@ class Board(object):
         Returns:
             bool: the number of enemy armies in the path
         '''
+        enemy_territories = path[1:]
+        enemy_armies = [self.armies(territory_id) for territory_id in enemy_territories]
+        total_cost = sum(enemy_armies)
+        return total_cost
 
 
     def shortest_path(self, source, target):
@@ -161,6 +194,36 @@ class Board(object):
         Returns:
             [int]: a valid path between source and target that has minimum length; this path is guaranteed to exist
         '''
+        # in case the source is already the target
+        if source == target:
+            return [source]
+
+        # create a stack that has source terr in it andd then a deque
+        init_stack = [source]
+        q = deque([init_stack])
+
+        visited = {source}
+
+        while q:
+            current_stack = q.popleft()
+            top_terr = current_stack[-1]
+
+            for neighbor in self.neighbors(top_terr):
+                neighbor_id = neighbor.territory_id
+
+                if neighbor_id in visited:
+                    continue
+
+                # did we reached the target territory
+                if neighbor_id == target:
+                    shortest = current_stack + [neighbor_id]
+                    return shortest
+
+                stack_copy = current_stack.copy()
+                stack_copy.append(neighbor_id)
+                q.append(stack_copy)
+
+                visited.add(neighbor_id)
 
 
     def can_fortify(self, source, target):
@@ -176,6 +239,34 @@ class Board(object):
         Returns:
             bool: True if reinforcing the target from the source territory is a valid move
         '''
+        player = self.owner(source)
+
+        if source == target:
+            return True
+
+        init_stack = [source]
+        q = deque([init_stack])
+        visited = {source}
+
+        while q:
+            current_stack = q.popleft()
+            top_terr = current_stack[-1]
+
+            for neighbor in self.neighbors(top_terr):
+                neighbor_id = neighbor.territory_id
+
+                if neighbor_id in visited or self.owner(neighbor_id) != player:
+                    continue
+
+                if neighbor_id == target:
+                    return True
+
+                stack_copy = current_stack.copy()
+                stack_copy.append(neighbor_id)
+                q.append(stack_copy)
+                visited.add(neighbor_id)
+
+        return False
 
 
     def cheapest_attack_path(self, source, target):
@@ -191,6 +282,39 @@ class Board(object):
         Returns:
             [int]: a list of territory_ids representing the valid attack path; if no path exists, then it returns None instead
         '''
+        attacker = self.owner(source)
+
+        if source == target or self.owner(target) == attacker:
+            return None
+
+        pq = [(0, [source])]
+        best_cost = {source: 0}
+
+        while pq:
+            current_cost, current_path = heapq.heappop(pq)
+            current_terr = current_path[-1]
+
+            if current_terr == target:
+                return current_path
+
+            if current_cost > best_cost.get(current_terr, float('inf')):
+                continue
+
+            for neighbor in self.neighbors(current_terr):
+                neighbor_id = neighbor.territory_id
+
+                if self.owner(neighbor_id) == attacker:
+                    continue
+
+                new_cost = current_cost + self.armies(neighbor_id)
+
+                if new_cost < best_cost.get(neighbor_id, float('inf')):
+                    best_cost[neighbor_id] = new_cost
+                    new_path = current_path + [neighbor_id]
+                    heapq.heappush(pq, (new_cost, new_path))
+
+        # no valid attack path exists
+        return None
 
 
     def can_attack(self, source, target):
@@ -202,6 +326,8 @@ class Board(object):
         Returns:
             bool: True if a valid attack path exists between source and target; else False
         '''
+        attack_path = self.cheapest_attack_path(source, target)
+        return attack_path is not None
 
 
     # ======================= #
